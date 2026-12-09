@@ -179,6 +179,7 @@ li{background:#ffffff14!important;border:0!important;border-radius:16px!importan
 #grid small{color:#ffcb47!important}
 #eMenu{background:#ffffff26!important;box-shadow:none!important;border-radius:18px!important;text-shadow:none;font-family:Outfit,system-ui,sans-serif}
 .big,#grid button,#hud button,#eMenu,#mood{border:0!important}
+.act:not(.on){opacity:.9}
 #eStars{color:#ffcb47;text-shadow:0 4px 0 #b57400}
 </style>
 <script>
@@ -198,7 +199,7 @@ const rnd=n=>Math.random()*n|0;
 const pick=a=>a[rnd(a.length)];
 
 /* ---------- audio sintetico ---------- */
-let ac=null,master=null,amb=null,growl=null,growlF=null,noiseBuf=null;
+let ac=null,master=null,amb=null,growl=null,growlF=null,growlP=null,noiseBuf=null;
 function audioOn(){
   try{
     if(!ac){
@@ -216,35 +217,60 @@ function audioOn(){
         o.connect(g).connect(amb);o.start();l.start();
       }
       // ringhio continuo del nemico, il volume dipende dalla distanza
-      growl=ac.createGain();growl.gain.value=0;
+      growl=ac.createGain();growl.gain.value=0;growlP=ac.createStereoPanner?ac.createStereoPanner():null;
       growlF=ac.createBiquadFilter();growlF.type="lowpass";growlF.frequency.value=220;
       const go=ac.createOscillator(),go2=ac.createOscillator();
       go.type="sawtooth";go.frequency.value=48;go2.type="square";go2.frequency.value=51;
-      go.connect(growlF);go2.connect(growlF);growlF.connect(growl).connect(master);go.start();go2.start();
+      go.connect(growlF);go2.connect(growlF);if(growlP){growlF.connect(growl);growl.connect(growlP);growlP.connect(master)}else growlF.connect(growl).connect(master);go.start();go2.start();
     }
     if(ac.state!=="running")ac.resume();
     const b=ac.createBuffer(1,1,22050),sr=ac.createBufferSource();sr.buffer=b;sr.connect(ac.destination);sr.start(0);
   }catch(e){}
 }
-function tone(f,d,type="sine",v=.12,to=f,delay=0){
-  if(!ac||save.mute)return;
+function dest(pn){
+  if(!pn||!ac.createStereoPanner)return master;
+  const p=ac.createStereoPanner();p.pan.value=Math.max(-1,Math.min(1,pn));p.connect(master);return p;
+}
+function tone(f,d,type="sine",v=.12,to=f,delay=0,pn=0){
+  if(!ac||save.mute||v<=.002)return;
   const t=ac.currentTime+delay,o=ac.createOscillator(),g=ac.createGain();
   v=Math.min(.9,v*2.6);
   o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(Math.max(20,to),t+d);
   g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);
-  o.connect(g).connect(master);o.start(t);o.stop(t+d+.02);
+  o.connect(g).connect(dest(pn));o.start(t);o.stop(t+d+.02);
 }
-function puff(d,freq,v,q=1){
-  if(!ac||save.mute||!noiseBuf)return;
+function puff(d,freq,v,q=1,pn=0,type="bandpass"){
+  if(!ac||save.mute||!noiseBuf||v<=.002)return;
   const t=ac.currentTime,s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
-  s.buffer=noiseBuf;s.loop=true;f.type="bandpass";f.frequency.value=freq;f.Q.value=q;
+  s.buffer=noiseBuf;s.loop=true;f.type=type;f.frequency.value=freq;f.Q.value=q;
   g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);
-  s.connect(f).connect(g).connect(master);s.start(t);s.stop(t+d+.02);
+  s.connect(f).connect(g).connect(dest(pn));s.start(t);s.stop(t+d+.02);
 }
-function step(run){
-  if(run){puff(.09,700,.7,.8);tone(95,.1,"sine",.35,45)}
-  else{puff(.06,380,.28,1.2)}
+// vicinanza e direzione di un suono rispetto al giocatore
+function at(x,y){const dx=x-P.x,dy=y-P.y,d=Math.hypot(dx,dy);return{p:Math.max(-1,Math.min(1,dx/5)),v:Math.pow(Math.max(0,1-d/12),1.4)}}
+// passi: ogni superficie ha il suo suono, e il volume segue il rumore reale
+function step(kind){
+  if(kind==="run"){puff(.1,650,.8,.8);tone(95,.11,"sine",.4,45)}
+  else if(kind==="plank"){puff(.05,1100,.5,2);tone(170,.09,"triangle",.4,85);tone(340,.04,"square",.05,200)}
+  else if(kind==="hide"){puff(.05,260,.1,1,0,"lowpass")}
+  else{puff(.07,340,.3,1.2)}
 }
+// scricchiolio del legno: due note storte che salgono e scendono
+function creak(){
+  if(!ac||save.mute)return;
+  const t=ac.currentTime,o=ac.createOscillator(),f=ac.createBiquadFilter(),g=ac.createGain(),l=ac.createOscillator(),lg=ac.createGain();
+  o.type="sawtooth";o.frequency.setValueAtTime(110,t);o.frequency.linearRampToValueAtTime(190,t+.14);o.frequency.linearRampToValueAtTime(85,t+.5);
+  l.frequency.value=31;lg.gain.value=14;l.connect(lg).connect(o.frequency);
+  f.type="bandpass";f.frequency.value=520;f.Q.value=5;
+  g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(.55,t+.04);g.gain.setValueAtTime(.5,t+.28);g.gain.exponentialRampToValueAtTime(.001,t+.55);
+  o.connect(f).connect(g).connect(master);o.start(t);l.start(t);o.stop(t+.6);l.stop(t+.6);
+  puff(.06,200,.7,1);tone(130,.1,"triangle",.45,70);
+  tone(150,.08,"triangle",.3,80,.34);
+}
+// i passi del nemico: lontani si perdono, vicini si sentono eccome
+function foeStep(){const a=at(F.x,F.y),v=F.dist>=0?Math.pow(Math.max(0,1-F.dist/10),1.3):0;
+  tone(F.mode==="hunt"?62:52,.12,"sine",.55*v,34,0,a.p);puff(.07,230,.5*v,1,a.p)}
+function clack(x,y){const a=at(x,y);tone(880,.06,"square",.3*a.v+.04,300,0,a.p);puff(.09,2400,.7*a.v+.05,1,a.p);tone(420,.07,"triangle",.25*a.v,200,.05,a.p)}
 function audioTick(){
   if(!ac||!amb||!F||!P)return;
   const t=ac.currentTime,play=state==="play";
@@ -253,6 +279,7 @@ function audioTick(){
   if(play&&F.frozen<=0&&F.dist>=0&&F.dist<11)g=(1-F.dist/11)*(F.mode==="hunt"?.5:.3);
   growl.gain.setTargetAtTime(g,t,.15);
   growlF.frequency.setTargetAtTime(F.mode==="hunt"?380:200,t,.2);
+  if(growlP)growlP.pan.setTargetAtTime(Math.max(-1,Math.min(1,(F.x-P.x)/5)),t,.1);
 }
 for(const ev of ["pointerdown","touchend","click","keydown"])document.addEventListener(ev,audioOn,{passive:true});
 document.addEventListener("pointerdown",e=>{if(e.target.closest&&e.target.closest("button")&&!e.target.closest("#run,#frz,#rock"))tone(560,.07,"triangle",.1,760)},{passive:true});
@@ -383,11 +410,11 @@ function throwStone(){
   const [dx,dy]=P.dir;let x=P.x|0,y=P.y|0,n=0;
   while(n<6&&open(x+dx,y+dy)){x+=dx;y+=dy;n++}
   if(!n){say("C'è un muro: girati prima di lanciare",2);return}
-  P.rocks--;stone={x0:P.x,y0:P.y,x1:x+.5,y1:y+.5,t:0,d:.15+n*.06};tone(500,.2,"triangle",.07,900);hud();
+  P.rocks--;stone={x0:P.x,y0:P.y,x1:x+.5,y1:y+.5,t:0,d:.15+n*.06};puff(.25,1600,.4,.6);tone(500,.2,"triangle",.07,900);hud();
 }
 function freeze(){
   if(state!=="play"||!P.ice||F.frozen>0)return;
-  P.ice--;F.frozen=3;tone(1400,.5,"triangle",.15,200);say("Gelato per 3 secondi!",2);hud();
+  P.ice--;F.frozen=3;tone(1400,.5,"triangle",.15,200);puff(.35,4200,.5,.7);tone(2200,.3,"sine",.08,3000,.1);say("Gelato per 3 secondi!",2);hud();
 }
 const blocked=(x,y)=>{
   for(let ty=Math.floor(y-R);ty<=Math.floor(y+R);ty++)for(let tx=Math.floor(x-R);tx<=Math.floor(x+R);tx++){
@@ -467,7 +494,7 @@ function update(dt){
     if(P.step<=0){
       P.step=running?.3:.55;
       emit(running?NOISE.run:NOISE.walk);
-      step(running);
+      step(running?"run":L.creak.has(key(P.x|0,P.y|0))?"plank":L.hide.has(key(P.x|0,P.y|0))?"hide":"walk");
     }
   }
   if(moved>.001){
@@ -477,9 +504,9 @@ function update(dt){
   const here=key(P.x|0,P.y|0);
   if(here!==P.tile){
     P.tile=here;
-    if(L.creak.has(here)){emit(7);tone(220,.25,"sawtooth",.1,130);say("Crac! Un'asse…",1.5)}
+    if(L.creak.has(here)){emit(7);creak();say("Crac! Un'asse…",1.5)}
   }
-  if(stone&&(stone.t+=dt)>=stone.d){emit(11,stone.x1,stone.y1,false);tone(800,.1,"square",.12,200);stone=null}
+  if(stone&&(stone.t+=dt)>=stone.d){emit(11,stone.x1,stone.y1,false);clack(stone.x1,stone.y1);stone=null}
   shake=Math.max(0,shake-dt);
   // mappa: ricorda ciò che hai avuto vicino
   for(let y=(P.y|0)-3;y<=(P.y|0)+3;y++)for(let x=(P.x|0)-3;x<=(P.x|0)+3;x++)if(x>=0&&y>=0&&x<L.w&&y<L.h)L.seen.add(key(x,y));
@@ -496,7 +523,9 @@ function update(dt){
     if(!on(c)||P.ice>=3)return true;
     P.ice++;tone(1200,.2,"triangle",.1,1800);return false;
   });
+  const lx=F.x,ly=F.y;
   foe(dt);
+  if(F.frozen<=0&&Math.hypot(F.x-lx,F.y-ly)>.001){F.stT=(F.stT||0)-dt;if(F.stT<=0){F.stT=F.mode==="hunt"?.26:.5;foeStep()}}
   if(!L.keys.length&&on(L.exit))return finish(true);
   if(F.frozen<=0&&!P.hidden&&Math.hypot(F.x-P.x,F.y-P.y)<.62)return finish(false,"Ti ha preso.");
   if(time<=0){time=0;return finish(false,"Tempo scaduto.")}
@@ -659,8 +688,9 @@ function render(){
   ctx.setTransform(D,0,0,D,0,0);
   ctx.fillStyle="#1a0f35";ctx.fillRect(0,0,W,H);
   if(!L)return;
-  const clamp=(v,size,view)=>size<view?(size-view)/2:Math.max(-60,Math.min(size-view+150,v));
-  const camX=clamp(P.x*T-W/2,L.w*T,W),camY=clamp(P.y*T-H/2,L.h*T,H);
+  const clamp=(v,size,view,lo,hi)=>size<view?(size-view)/2:Math.max(lo,Math.min(size-view+hi,v));
+  // il giocatore sta più in alto, così sotto resta spazio libero dai comandi
+  const camX=clamp(P.x*T-W/2,L.w*T,W,-60,150),camY=clamp(P.y*T-H*.4,L.h*T,H,-130,Math.min(300,H*.3));
   const jit=()=>shake>0?(Math.random()-.5)*shake*24:0;
   ctx.save();ctx.translate(-camX+jit(),-camY+jit());
   ctx.drawImage(maze,0,0);
@@ -741,6 +771,18 @@ function render(){
     const v=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.35,W/2,H/2,Math.max(W,H)*.65);
     v.addColorStop(0,"#ff003300");v.addColorStop(1,`rgba(255,0,60,${Math.max(0,a)})`);
     ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
+  }
+  // se il nemico è vicino ma fuori vista o sotto i comandi, un segnale ai bordi
+  if(F.dist>=0&&F.dist<10){
+    const ex=F.x*T-camX,ey=F.y*T-camY,ctl=ex>W-290&&ey>H-260;
+    const safe=ex>24&&ex<W-24&&ey>120&&ey<H-24&&!ctl;
+    if(!safe){
+      const mx=Math.max(26,Math.min(W-26,ex)),my=Math.max(130,Math.min(H-(ex>W-290?270:30),ey));
+      const a=Math.atan2(ey-my,ex-mx);
+      ctx.save();ctx.translate(mx,my);ctx.rotate(Number.isFinite(a)?a:0);
+      ctx.globalAlpha=.75+.25*Math.sin(clock*10);ctx.fillStyle="#ff2d5f";ctx.shadowColor="#ff2d5f";ctx.shadowBlur=12;
+      ctx.beginPath();ctx.moveTo(14,0);ctx.lineTo(-8,-10);ctx.lineTo(-8,10);ctx.fill();ctx.restore();
+    }
   }
   // freccia verso la chiave più vicina o l'uscita
   const targets=L.keys.length?L.keys:[L.exit];
